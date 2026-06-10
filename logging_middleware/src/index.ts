@@ -75,15 +75,49 @@ export function validateLogParams(stack: Stack, level: Level, pkg: Package, mess
 }
 
 /**
- * Reusable Log function (validation placeholder)
+ * Reusable Log function
  */
 export async function Log(stack: Stack, level: Level, pkg: Package, message: string): Promise<{ success: boolean; logID?: string; error?: string }> {
   try {
     validateLogParams(stack, level, pkg, message);
-    console.log(`[LOG-VALIDATED] [${stack.toUpperCase()}] [${level.toUpperCase()}] [${pkg}] - ${message}`);
-    return { success: true, logID: "validated-placeholder" };
+
+    const payload = {
+      stack,
+      level,
+      package: pkg,
+      message: String(message)
+    };
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json"
+    };
+
+    // Retrieve token from configure option or fallback to process.env
+    const envToken = (typeof process !== "undefined" && process.env) ? process.env.ACCESS_TOKEN : "";
+    const tokenToUse = _token || envToken;
+
+    if (tokenToUse) {
+      headers["Authorization"] = `Bearer ${tokenToUse}`;
+    }
+
+    const url = `${_apiBaseUrl}/evaluation-service/logs`;
+
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload)
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error(`[Logging Middleware Error] Status ${response.status}: ${errorText}`);
+      return { success: false, error: `Status ${response.status}: ${errorText}` };
+    }
+
+    const data: any = await response.json();
+    return { success: true, logID: data.logID };
   } catch (error: any) {
-    console.error(`[LOG-VALIDATION-FAILED]: ${error.message}`);
+    console.error(`[Logging Middleware Connection Error]: ${error.message}`);
     return { success: false, error: error.message };
   }
 }
