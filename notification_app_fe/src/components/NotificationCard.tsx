@@ -51,8 +51,8 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
       }}
     >
       <CardContent sx={{ p: "20px !important" }}>
-        <Box display="flex" justifyContent="space-between" alignItems="center" mb={1.5}>
-          <Box display="flex" alignItems="center" gap={1}>
+        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1.5 }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <Chip
               label={Type}
               size="small"
@@ -68,7 +68,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
               }}
             />
             {!isRead && (
-              <Box display="flex" alignItems="center" gap={0.5}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <CircleIcon sx={{ color: colors.primary, fontSize: 10 }} />
                 <Typography variant="caption" sx={{ color: colors.primary, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>
                   New
@@ -76,7 +76,7 @@ export const NotificationCard: React.FC<NotificationCardProps> = ({
               </Box>
             )}
           </Box>
-          <Box display="flex" alignItems="center" gap={0.5} sx={{ color: "text.secondary" }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, color: "text.secondary" }}>
             <CalendarMonthIcon sx={{ fontSize: 16 }} />
             <Typography variant="caption" sx={{ fontWeight: 500 }}>
               {Timestamp}

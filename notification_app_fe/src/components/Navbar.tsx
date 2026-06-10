@@ -14,7 +14,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentTab, onTabChange }) => {
     <AppBar position="sticky" sx={{ backgroundColor: "#0f172a", borderBottom: "1px solid rgba(255, 255, 255, 0.08)", boxShadow: "none" }}>
       <Container maxWidth="lg">
         <Toolbar disableGutters sx={{ justifyContent: "space-between", height: 70 }}>
-          <Box display="flex" alignItems="center" gap={1.5}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
             <StreamIcon color="primary" sx={{ fontSize: 32 }} />
             <Typography
               variant="h5"

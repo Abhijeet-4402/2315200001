@@ -3,6 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 // Import the logging middleware from our local package
 import { Log, configure as configureLogger } from "logging-middleware";
+import { getTopNPriority } from "./priority";
 
 dotenv.config();
 
@@ -92,6 +93,20 @@ app.post("/api/logs", async (req, res) => {
   }
 });
 
+// Alias for frontend using logging-middleware directly with apiBaseUrl="http://localhost:5000"
+app.post("/evaluation-service/logs", async (req, res) => {
+  const { stack, level, package: pkg, message } = req.body;
+  try {
+    const token = await getAuthToken();
+    configureLogger({ token, apiBaseUrl: API_BASE_URL });
+    const result = await Log(stack, level, pkg, message);
+    if (result.success) return res.status(200).json(result);
+    return res.status(400).json({ success: false, error: result.error });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // Endpoint to proxy notifications
 app.get("/api/notifications", async (req, res) => {
   try {
@@ -137,6 +152,53 @@ app.get("/api/notifications", async (req, res) => {
     return res.status(200).json(data);
   } catch (error: any) {
     await Log("backend", "fatal", "controller", `Server error in GET /api/notifications: ${error.message}`);
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Endpoint to proxy and sort priority notifications
+app.get("/api/priority-notifications", async (req, res) => {
+  try {
+    const token = await getAuthToken();
+    const limit = req.query.limit ? Number(req.query.limit) : 10;
+    
+    // We fetch a larger pool (e.g. 100) from the test server to run the priority sorting algorithm locally
+    const url = `${API_BASE_URL}/evaluation-service/notifications?limit=100`;
+
+    // Log using logging middleware
+    await Log("backend", "info", "controller", `Proxying priority notifications request for top ${limit}`);
+
+    let response = await fetch(url, {
+      headers: {
+        "Authorization": `Bearer ${token}`
+      }
+    });
+
+    if (response.status === 401) {
+      console.log("[Proxy] Unauthorized. Attempting to refresh token...");
+      const freshToken = await fetchFreshToken();
+      response = await fetch(url, {
+        headers: {
+          "Authorization": `Bearer ${freshToken}`
+        }
+      });
+    }
+
+    if (!response.ok) {
+      const errText = await response.text();
+      await Log("backend", "error", "controller", `Priority proxy failed: ${response.status}`);
+      return res.status(response.status).json({ success: false, error: errText });
+    }
+
+    const data: any = await response.json();
+    const rawList = data.notifications || [];
+    
+    // Sort and slice top N using our priority logic
+    const sortedList = getTopNPriority(rawList, limit);
+
+    return res.status(200).json({ success: true, notifications: sortedList });
+  } catch (error: any) {
+    await Log("backend", "fatal", "controller", `Server error in GET /api/priority-notifications: ${error.message}`);
     return res.status(500).json({ success: false, error: error.message });
   }
 });

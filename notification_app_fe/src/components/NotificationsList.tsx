@@ -16,8 +16,9 @@ import {
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import RefreshIcon from "@mui/icons-material/Refresh";
-import NotificationCard, { Notification } from "./NotificationCard";
+import NotificationCard, { type Notification } from "./NotificationCard";
 import { colors } from "../theme";
+import { Log } from "logging-middleware";
 
 interface NotificationsListProps {
   readIds: Set<string>;
@@ -85,11 +86,13 @@ export const NotificationsList: React.FC<NotificationsListProps> = ({
   const handleFilterChange = (val: string) => {
     setTypeFilter(val);
     setPage(1); // Reset to page 1 on filter change
+    Log("frontend", "info", "component", `Notifications filter changed to: ${val}`).catch(console.error);
   };
 
   const handleLimitChange = (val: number) => {
     setLimit(val);
     setPage(1); // Reset to page 1 on limit change
+    Log("frontend", "info", "component", `Notifications limit changed to: ${val}`).catch(console.error);
   };
 
   // Enable/disable next page based on if we fetched a full page
@@ -111,14 +114,13 @@ export const NotificationsList: React.FC<NotificationsListProps> = ({
         <Stack
           direction={{ xs: "column", sm: "row" }}
           spacing={2}
-          alignItems="center"
-          justifyContent="space-between"
+          sx={{ alignItems: "center", justifyContent: "space-between" }}
         >
           <Typography variant="h6" sx={{ fontFamily: "'Outfit', sans-serif", fontWeight: 700 }}>
             Filters & Settings
           </Typography>
 
-          <Box display="flex" gap={2} flexWrap="wrap" width={{ xs: "100%", sm: "auto" }}>
+          <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", width: { xs: "100%", sm: "auto" } }}>
             {/* Category Filter */}
             <FormControl size="small" sx={{ minWidth: 160, flexGrow: { xs: 1, sm: 0 } }}>
               <InputLabel id="category-filter-label">Category</InputLabel>
@@ -172,7 +174,7 @@ export const NotificationsList: React.FC<NotificationsListProps> = ({
       )}
 
       {loading ? (
-        <Box display="flex" justifyContent="center" alignItems="center" minHeight="300px">
+        <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", minHeight: "300px" }}>
           <CircularProgress size={50} thickness={4} />
         </Box>
       ) : notifications.length === 0 ? (
@@ -205,7 +207,7 @@ export const NotificationsList: React.FC<NotificationsListProps> = ({
           <Divider sx={{ my: 4, borderColor: colors.border }} />
 
           {/* Pagination Controls */}
-          <Box display="flex" justifyContent="space-between" alignItems="center" mt={3} mb={5}>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mt: 3, mb: 5 }}>
             <Button
               variant="outlined"
               startIcon={<ArrowBackIcon />}
