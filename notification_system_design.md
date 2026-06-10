@@ -157,3 +157,74 @@ UPDATE notifications
 SET is_read = TRUE 
 WHERE id = 'd146095a-0d86-4a34-9e69-3900a14576bc' AND student_id = 1042;
 ```
+
+---
+
+# Stage 3: Query Optimization Analysis
+
+### Query Under Analysis
+```sql
+SELECT * FROM notifications 
+WHERE studentID = 1042 AND isRead = false 
+ORDER BY createdAt ASC;
+```
+
+### Analysis
+1. **Is the query accurate?**
+   * Yes, it is syntactically accurate. However, using `SELECT *` is discouraged in production. Only required columns (e.g., `id`, `type`, `message`, `createdAt`) should be fetched to save network bandwidth and database memory.
+2. **Why is it slow?**
+   * Without a dedicated index, PostgreSQL/MySQL must run a **Full Table Scan (Sequential Scan)**, scanning all 5,000,000 records to find matching rows for `studentID = 1042` and `isRead = false`.
+   * Furthermore, because it requests `ORDER BY createdAt ASC`, the database must perform an in-memory or on-disk **Filesort** on the filtered records, which degrades performance when the matching set is large.
+
+### Recommendations & Computation Cost
+We will replace the sequential scan with an index scan by creating a **Composite Index**:
+```sql
+CREATE INDEX idx_notifications_query 
+ON notifications(studentID, isRead, createdAt ASC);
+```
+
+* **Why this index?**
+  - The database can perform an exact index lookup on the equality conditions (`studentID` and `isRead`) in $O(\log N)$ time.
+  - Since `createdAt ASC` is the third column in the index, the filtered rows are already stored in sorted order. The database reads them sequentially without executing a sorting step.
+* **Computation Cost comparison**:
+  - *Before Index*: $O(N)$ full table scan + $O(K \log K)$ sorting cost (where $N = 5,000,000$, and $K$ is matched rows).
+  - *After Index*: $O(\log N + K)$ index seek and sequential fetch (where $K$ is the unread count, typically $\le 20$).
+
+### Advice Evaluation: "Add indexes on every column to be safe"
+* **Is this advice effective?** No, it is highly counter-productive.
+* **Why?**
+  1. **Write Overhead**: Every write (INSERT, UPDATE, DELETE) requires updating all index trees. Adding indexes on all columns drastically slows down insertion.
+  2. **Storage and RAM Exhaustion**: Indexes consume disk space. If indexes are larger than the available RAM cache (Buffer Pool), it leads to page thrashing (constant reading/writing to disk), destroying read performance.
+  3. **Optimizer Confusion**: Too many indexes can cause the query planner to choose sub-optimal index intersection paths instead of a clean composite index.
+
+### Query: Find all students who got a Placement notification in the last 7 days
+```sql
+SELECT DISTINCT studentID 
+FROM notifications 
+WHERE notificationType = 'Placement' 
+  AND createdAt >= NOW() - INTERVAL '7 days';
+```
+
+---
+
+# Stage 4: Page Load Optimization Strategy
+
+### Proposed Solutions & Tradeoffs
+
+#### 1. Redis Caching (Recommended)
+* **Strategy**: Cache the first page of notifications and the total unread count in a Redis hash.
+* **Tradeoffs**:
+  * *Pros*: Extremely low latency ($< 2\text{ ms}$). Relieves DB of repetitive reads.
+  * *Cons*: Requires invalidation logic. On a new notification, the cache must be updated/purged.
+
+#### 2. Service Worker & Local Browser Cache
+* **Strategy**: Use browser LocalStorage/IndexedDB to cache notifications locally. Service worker fetches only new notifications using a `since_timestamp` query parameter.
+* **Tradeoffs**:
+  * *Pros*: Zero network traffic on page reload. Offline capability.
+  * *Cons*: Can lead to stale data if cache updates fail. Requires state reconciliation.
+
+#### 3. Read Replicas (Infrastructure Level)
+* **Strategy**: Redirect all `GET` request traffic to read replicas, keeping the write database free for inserts.
+* **Tradeoffs**:
+  * *Pros*: Highly scalable; separates concerns.
+  * *Cons*: Eventual consistency lag. A student might mark a notification as read, but see it as unread for a few milliseconds if the replica hasn't synced.
