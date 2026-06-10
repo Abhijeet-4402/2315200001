@@ -228,3 +228,144 @@ WHERE notificationType = 'Placement'
 * **Tradeoffs**:
   * *Pros*: Highly scalable; separates concerns.
   * *Cons*: Eventual consistency lag. A student might mark a notification as read, but see it as unread for a few milliseconds if the replica hasn't synced.
+
+---
+
+# Stage 5: High-Throughput Notification Dispatch (Notify All)
+
+### Shortcomings of the Synchronous Loop
+
+```javascript
+function notify_all(student_ids: array, message: string):
+  for student_id in student_ids:
+    send_email(student_id, message) # calls Email API
+    save_to_db(student_id, message) # DB insert
+    push_to_app(student_id, message) # implementation is based on real-time mechanism
+```
+
+1. **Synchronous Blocking / Timeout**: If each loop iteration takes $100\text{ ms}$ (due to network latency for the external Email API), notifying 50,000 students will take $5,000\text{ seconds}$ ($\approx 1.4\text{ hours}$). The API request initiating this call will timeout long before completion, blocking the server event loop.
+2. **No Fault Tolerance / Recovery**: If the process crashes midway (e.g. at student 24,500), there is no state recovery. We do not know who received it and who did not, resulting in duplicated or missed notifications.
+3. **Rate Limiting**: Sending 50,000 concurrent requests to an external Email API will trigger strict rate limiting, causing most API calls to fail.
+4. **DB Connection Exhaustion**: Opening a transaction per loop iteration or maintaining a massive open query will exhaust the database connection pool.
+
+---
+
+### Handling the Midway Failure of 200 Emails
+* **Immediate response**: The system should not crash or stop. We must catch failures individually, log them, and push them to a **Retry Queue** with exponential backoff.
+* **Database / Email coupling**: **They must NOT happen together**. Sending emails is an asynchronous, external network call that is highly error-prone. Database insertion is fast and local. If they are coupled in a single transaction, a failed email will rollback the database insert, or a slow email will hold the DB transaction open, blocking database resources.
+
+---
+
+### Redesigned Asynchronous Architecture
+
+We will use a **Message Queue / Task Queue** (like BullMQ with Redis, or RabbitMQ) to handle dispatching.
+
+```mermaid
+sequenceDiagram
+    participant Admin as HR Portal
+    participant API as API Server
+    participant Queue as Redis Queue (BullMQ)
+    participant Worker as Worker Pool
+    participant DB as Database
+    participant Email as Email Service (SMTP)
+    participant Push as SSE Push Service
+
+    Admin->>API: POST /api/notify-all (Message)
+    API->>Queue: Push Job "NotifyAll" (Message, StudentIDs)
+    API-->>Admin: Response: 202 Accepted (Job ID)
+    
+    loop Process Job Chunk
+        Queue->>Worker: Pull next chunk of StudentIDs
+        Worker->>DB: Bulk insert notifications (Fast)
+        Worker->>Push: Push real-time event to SSE
+        Worker->>Queue: Enqueue individual email tasks
+    end
+
+    loop Email Worker
+        Queue->>Worker: Pull Email task (StudentID)
+        Worker->>Email: Call Email API
+        alt Success
+            Worker->>Queue: Complete job
+        else Failure
+            Worker->>Queue: Retry with Exponential Backoff
+        end
+    end
+```
+
+### Revised Architecture Pseudocode
+
+```javascript
+// 1. Controller: Enqueues the job and returns immediately
+async function notifyAllController(req, res) {
+  const { message } = req.body;
+  
+  // Log request using logging middleware
+  Log("backend", "info", "controller", "NotifyAll request received");
+
+  // Push job to BullMQ queue
+  const job = await notificationQueue.add("notify-all", { message });
+
+  // Return 202 Accepted immediately
+  return res.status(202).json({
+    success: true,
+    message: "Broadcast notification queued successfully",
+    jobId: job.id
+  });
+}
+
+// 2. Queue Worker: Processes the broadcast
+async function processBroadcastJob(job) {
+  const { message } = job.data;
+  
+  try {
+    // 1. Fetch all student IDs in batches/chunks to avoid loading 50k items in memory
+    const batchSize = 1000;
+    let offset = 0;
+    
+    while (true) {
+      const students = await db.getStudentBatch(batchSize, offset);
+      if (students.length === 0) break;
+      
+      const studentIds = students.map(s => s.id);
+      
+      // 2. Bulk Insert to DB (1 single fast insert query)
+      await db.bulkInsertNotifications(studentIds, message);
+      
+      // 3. Trigger SSE pushes in batch
+      await realTimePush.broadcast(studentIds, message);
+      
+      // 4. Enqueue separate email jobs for parallel async execution
+      const emailJobs = students.map(student => ({
+        name: "send-email",
+        data: { email: student.email, message }
+      }));
+      await emailQueue.addBulk(emailJobs);
+      
+      offset += batchSize;
+    }
+    
+    Log("backend", "info", "cron_job", "Broadcast job completed successfully");
+  } catch (error) {
+    Log("backend", "error", "cron_job", `Broadcast failed: ${error.message}`);
+    throw error; // Re-triggers queue retry if configured
+  }
+}
+
+// 3. Email Worker: Sends individual emails with fault tolerance
+async function processEmailJob(job) {
+  const { email, message } = job.data;
+  
+  try {
+    await emailClient.send({
+      to: email,
+      subject: "New Campus Update",
+      body: message
+    });
+  } catch (error) {
+    Log("backend", "warn", "service", `Email failed to ${email}. Retrying...`);
+    // BullMQ automatically handles retries with backoff if configured:
+    // { attempts: 5, backoff: { type: 'exponential', delay: 2000 } }
+    throw error; 
+  }
+}
+```
