@@ -6,6 +6,17 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 3000,
-    strictPort: true
+    strictPort: true,
+    fs: {
+      allow: ['..']
+    }
+  },
+  optimizeDeps: {
+    include: ['logging-middleware']
+  },
+  build: {
+    commonjsOptions: {
+      include: [/logging-middleware/, /node_modules/]
+    }
   }
 })
